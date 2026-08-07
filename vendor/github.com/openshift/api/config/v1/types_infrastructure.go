@@ -1164,7 +1164,7 @@ type OpenStackPlatformSpec struct {
 	// When omitted, values from the status.apiServerInternalIPs will be used.
 	// Once set, the list cannot be completely removed (but its second entry can).
 	//
-	// +kubebuilder:validation:MaxItems=2
+	// +kubebuilder:validation:MaxItems=32
 	// +kubebuilder:validation:XValidation:rule="size(self) == 2 && isIP(self[0]) && isIP(self[1]) ? ip(self[0]).family() != ip(self[1]).family() : true",message="apiServerInternalIPs must contain at most one IPv4 address and at most one IPv6 address"
 	// +listType=atomic
 	// +optional
@@ -1179,7 +1179,7 @@ type OpenStackPlatformSpec struct {
 	// When omitted, values from the status.ingressIPs will be used.
 	// Once set, the list cannot be completely removed (but its second entry can).
 	//
-	// +kubebuilder:validation:MaxItems=2
+	// +kubebuilder:validation:MaxItems=32
 	// +kubebuilder:validation:XValidation:rule="size(self) == 2 && isIP(self[0]) && isIP(self[1]) ? ip(self[0]).family() != ip(self[1]).family() : true",message="ingressIPs must contain at most one IPv4 address and at most one IPv6 address"
 	// +listType=atomic
 	// +optional
@@ -1197,6 +1197,8 @@ type OpenStackPlatformSpec struct {
 
 // OpenStackPlatformStatus holds the current status of the OpenStack infrastructure provider.
 // +openshift:validation:FeatureGateAwareXValidation:featureGate=OnPremDNSRecords,rule="!has(self.dnsRecordsType) || self.dnsRecordsType == 'Internal' || (has(self.loadBalancer) && self.loadBalancer.type == 'UserManaged')",message="dnsRecordsType may only be set to External when loadBalancer.type is UserManaged"
+// +kubebuilder:validation:XValidation:rule="size(self.apiServerInternalIPs) <= 2 || (has(self.loadBalancer) && self.loadBalancer.type == 'UserManaged')",message="apiServerInternalIPs can have more than 2 items only when loadBalancer.type is UserManaged"
+// +kubebuilder:validation:XValidation:rule="size(self.ingressIPs) <= 2 || (has(self.loadBalancer) && self.loadBalancer.type == 'UserManaged')",message="ingressIPs can have more than 2 items only when loadBalancer.type is UserManaged"
 type OpenStackPlatformStatus struct {
 	// apiServerInternalIP is an IP address to contact the Kubernetes API server that can be used
 	// by components inside the cluster, like kubelets using the infrastructure rather
@@ -1213,7 +1215,7 @@ type OpenStackPlatformStatus struct {
 	// stack clusters this list contains two IPs otherwise only one.
 	//
 	// +kubebuilder:validation:Format=ip
-	// +kubebuilder:validation:MaxItems=2
+	// +kubebuilder:validation:MaxItems=32
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf || (size(self) == 2 && isIP(self[0]) && isIP(self[1]) ? ip(self[0]).family() != ip(self[1]).family() : true)",message="apiServerInternalIPs must contain at most one IPv4 address and at most one IPv6 address"
 	// +listType=atomic
 	APIServerInternalIPs []string `json:"apiServerInternalIPs"`
@@ -1234,7 +1236,7 @@ type OpenStackPlatformStatus struct {
 	// contains two IPs otherwise only one.
 	//
 	// +kubebuilder:validation:Format=ip
-	// +kubebuilder:validation:MaxItems=2
+	// +kubebuilder:validation:MaxItems=32
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf || (size(self) == 2 && isIP(self[0]) && isIP(self[1]) ? ip(self[0]).family() != ip(self[1]).family() : true)",message="ingressIPs must contain at most one IPv4 address and at most one IPv6 address"
 	// +listType=atomic
 	IngressIPs []string `json:"ingressIPs"`

@@ -1079,35 +1079,77 @@ func ensureIPv4IsFirstInDualStackSlice(vips *[]string, fldPath *field.Path) fiel
 	return errList
 }
 
+// validateIPFormatAndCIDR validates the formatting of each VIP and ensures it lies within the machine CIDR when required.
+func validateIPFormatAndCIDR(vips []string, childPath *field.Path, reqVIPinMachineCIDR bool, lbType configv1.PlatformLoadBalancerType, n *types.Networking) field.ErrorList {
+	allErrs := field.ErrorList{}
+	for _, vip := range vips {
+		if err := validate.IP(vip); err != nil {
+			allErrs = append(allErrs, field.Invalid(childPath, vip, err.Error()))
+		}
+
+		if lbType != configv1.LoadBalancerTypeUserManaged {
+			if err := ValidateIPinMachineCIDR(vip, n); reqVIPinMachineCIDR && err != nil {
+				allErrs = append(allErrs, field.Invalid(childPath, vip, err.Error()))
+			}
+		}
+	}
+	return allErrs
+}
+
+// validateVIPFamilyAndDualStack validates single/dual stack primary IP family matching against the install config networking.
+func validateVIPFamilyAndDualStack(vips []string, childPath *field.Path, fldPath *field.Path, n *types.Networking, vipType string) field.ErrorList {
+	allErrs := field.ErrorList{}
+
+	hasIPv4, hasIPv6, presence, _ := inferIPVersionFromInstallConfig(n)
+
+	vipIPFamily := corev1.IPv4Protocol
+	if utilsnet.IsIPv6String(vips[0]) {
+		vipIPFamily = corev1.IPv6Protocol
+	}
+
+	if hasIPv4 && hasIPv6 {
+		for _, k := range sortedPresenceKeys(presence) {
+			v := presence[k]
+			if v.Primary != vipIPFamily {
+				allErrs = append(allErrs, field.Invalid(childPath, vips[0], fmt.Sprintf("%s primary IP Family and primary IP family for the %s VIP should match", k, vipType)))
+			}
+		}
+	}
+
+	if len(vips) == 2 {
+		if isDualStack, err := utilsnet.IsDualStackIPStrings(vips); !isDualStack {
+			if err != nil {
+				allErrs = append(allErrs, field.Invalid(fldPath, vips, err.Error()))
+			}
+			allErrs = append(allErrs, field.Invalid(childPath, vips, fmt.Sprintf("If two %s VIPs are given, one must be an IPv4 address, the other an IPv6", vipType)))
+		}
+	}
+
+	return allErrs
+}
+
 // validateAPIAndIngressVIPs validates the API and Ingress VIPs
 //
 //nolint:gocyclo
 func validateAPIAndIngressVIPs(vips vips, fieldNames vipFields, vipIsRequired, reqVIPinMachineCIDR bool, lbType configv1.PlatformLoadBalancerType, n *types.Networking, fldPath *field.Path) field.ErrorList {
 	allErrs := field.ErrorList{}
 
+	// API VIPs validation
 	if len(vips.API) == 0 {
 		if vipIsRequired {
 			allErrs = append(allErrs, field.Required(fldPath.Child(fieldNames.APIVIPs), "must specify at least one VIP for the API"))
 		}
-	} else if len(vips.API) <= 2 {
-		for _, vip := range vips.API {
-			if err := validate.IP(vip); err != nil {
-				allErrs = append(allErrs, field.Invalid(fldPath.Child(fieldNames.APIVIPs), vip, err.Error()))
-			}
+	} else if len(vips.API) <= 2 || lbType == configv1.LoadBalancerTypeUserManaged {
+		allErrs = append(allErrs, validateIPFormatAndCIDR(vips.API, fldPath.Child(fieldNames.APIVIPs), reqVIPinMachineCIDR, lbType, n)...)
 
-			// When using user-managed loadbalancer we do not require API and Ingress VIP to be different as well as
-			// we allow them to be from outside the machine network CIDR.
-			if lbType != configv1.LoadBalancerTypeUserManaged {
+		if lbType != configv1.LoadBalancerTypeUserManaged {
+			for _, vip := range vips.API {
 				for _, ingressVIP := range vips.Ingress {
 					apiVIPNet := net.ParseIP(vip)
 					ingressVIPNet := net.ParseIP(ingressVIP)
 					if apiVIPNet != nil && apiVIPNet.Equal(ingressVIPNet) {
 						allErrs = append(allErrs, field.Invalid(fldPath.Child(fieldNames.APIVIPs), vip, "VIP for API must not be one of the Ingress VIPs"))
 					}
-				}
-
-				if err := ValidateIPinMachineCIDR(vip, n); reqVIPinMachineCIDR && err != nil {
-					allErrs = append(allErrs, field.Invalid(fldPath.Child(fieldNames.APIVIPs), vip, err.Error()))
 				}
 			}
 		}
@@ -1116,80 +1158,27 @@ func validateAPIAndIngressVIPs(vips vips, fieldNames vipFields, vipIsRequired, r
 			allErrs = append(allErrs, field.Required(fldPath.Child(fieldNames.IngressVIPs), "must specify VIP for ingress, when VIP for API is set"))
 		}
 
-		hasIPv4, hasIPv6, presence, _ := inferIPVersionFromInstallConfig(n)
-
-		apiVIPIPFamily := corev1.IPv4Protocol
-		if utilsnet.IsIPv6String(vips.API[0]) {
-			apiVIPIPFamily = corev1.IPv6Protocol
-		}
-
-		if hasIPv4 && hasIPv6 {
-			for _, k := range sortedPresenceKeys(presence) {
-				v := presence[k]
-				if v.Primary != apiVIPIPFamily {
-					allErrs = append(allErrs, field.Invalid(fldPath.Child(fieldNames.APIVIPs), vips.API[0], fmt.Sprintf("%s primary IP Family and primary IP family for the API VIP should match", k)))
-				}
-			}
-		}
-
-		if len(vips.API) == 2 {
-			if isDualStack, err := utilsnet.IsDualStackIPStrings(vips.API); !isDualStack {
-				if err != nil {
-					allErrs = append(allErrs, field.Invalid(fldPath, vips, err.Error()))
-				}
-				allErrs = append(allErrs, field.Invalid(fldPath.Child(fieldNames.APIVIPs), vips.API, "If two API VIPs are given, one must be an IPv4 address, the other an IPv6"))
-			}
+		if lbType != configv1.LoadBalancerTypeUserManaged {
+			allErrs = append(allErrs, validateVIPFamilyAndDualStack(vips.API, fldPath.Child(fieldNames.APIVIPs), fldPath, n, "API")...)
 		}
 	} else {
 		allErrs = append(allErrs, field.TooMany(fldPath.Child(fieldNames.APIVIPs), len(vips.API), 2))
 	}
 
+	// Ingress VIPs validation
 	if len(vips.Ingress) == 0 {
 		if vipIsRequired {
 			allErrs = append(allErrs, field.Required(fldPath.Child(fieldNames.IngressVIPs), "must specify at least one VIP for the Ingress"))
 		}
-	} else if len(vips.Ingress) <= 2 {
-		for _, vip := range vips.Ingress {
-			if err := validate.IP(vip); err != nil {
-				allErrs = append(allErrs, field.Invalid(fldPath.Child(fieldNames.IngressVIPs), vip, err.Error()))
-			}
-
-			// When using user-managed loadbalancer we do not require API and Ingress VIP to be different as well as
-			// we allow them to be from outside the machine network CIDR.
-			if lbType != configv1.LoadBalancerTypeUserManaged {
-				if err := ValidateIPinMachineCIDR(vip, n); reqVIPinMachineCIDR && err != nil {
-					allErrs = append(allErrs, field.Invalid(fldPath.Child(fieldNames.IngressVIPs), vip, err.Error()))
-				}
-			}
-		}
+	} else if len(vips.Ingress) <= 2 || lbType == configv1.LoadBalancerTypeUserManaged {
+		allErrs = append(allErrs, validateIPFormatAndCIDR(vips.Ingress, fldPath.Child(fieldNames.IngressVIPs), reqVIPinMachineCIDR, lbType, n)...)
 
 		if len(vips.API) == 0 {
 			allErrs = append(allErrs, field.Required(fldPath.Child(fieldNames.APIVIPs), "must specify VIP for API, when VIP for ingress is set"))
 		}
 
-		hasIPv4, hasIPv6, presence, _ := inferIPVersionFromInstallConfig(n)
-
-		ingressVIPIPFamily := corev1.IPv4Protocol
-		if utilsnet.IsIPv6String(vips.Ingress[0]) {
-			ingressVIPIPFamily = corev1.IPv6Protocol
-		}
-
-		if hasIPv4 && hasIPv6 {
-			for _, k := range sortedPresenceKeys(presence) {
-				v := presence[k]
-				if v.Primary != ingressVIPIPFamily {
-					allErrs = append(allErrs, field.Invalid(fldPath.Child(fieldNames.IngressVIPs), vips.Ingress[0], fmt.Sprintf("%s primary IP Family and primary IP family for the Ingress VIP should match", k)))
-				}
-			}
-		}
-
-		if len(vips.Ingress) == 2 {
-			if isDualStack, err := utilsnet.IsDualStackIPStrings(vips.Ingress); !isDualStack {
-				if err != nil {
-					allErrs = append(allErrs, field.Invalid(fldPath, vips, err.Error()))
-				}
-				allErrs = append(allErrs, field.Invalid(fldPath.Child(fieldNames.IngressVIPs), vips.Ingress, "If two Ingress VIPs are given, one must be an IPv4 address, the other an IPv6"))
-			}
+		if lbType != configv1.LoadBalancerTypeUserManaged {
+			allErrs = append(allErrs, validateVIPFamilyAndDualStack(vips.Ingress, fldPath.Child(fieldNames.IngressVIPs), fldPath, n, "Ingress")...)
 		}
 	} else {
 		allErrs = append(allErrs, field.TooMany(fldPath.Child(fieldNames.IngressVIPs), len(vips.Ingress), 2))
