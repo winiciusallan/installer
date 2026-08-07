@@ -7490,7 +7490,7 @@ spec:
                     format: ip
                     items:
                       type: string
-                    maxItems: 2
+                    maxItems: 32
                     type: array
                   cloud:
                     description: Cloud is the name of OpenStack cloud to use from
@@ -7683,7 +7683,7 @@ spec:
                     format: ip
                     items:
                       type: string
-                    maxItems: 2
+                    maxItems: 32
                     type: array
                   lbFloatingIP:
                     description: |-

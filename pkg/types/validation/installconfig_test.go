@@ -2790,6 +2790,49 @@ func TestValidateInstallConfig(t *testing.T) {
 			expectedError: "platform.openstack.apiVIPs: Invalid value: \"foobar\": \"foobar\" is not a valid IP",
 		},
 		{
+			name: "valid multiple VIPs with UserManaged load balancer on OpenStack",
+			installConfig: func() *types.InstallConfig {
+				c := validInstallConfig()
+				c.Platform = types.Platform{
+					OpenStack: validOpenStackPlatform(),
+				}
+				c.Platform.OpenStack.LoadBalancer = &configv1.OpenStackPlatformLoadBalancer{
+					Type: configv1.LoadBalancerTypeUserManaged,
+				}
+				c.Platform.OpenStack.APIVIPs = []string{"10.0.0.10", "10.0.0.11", "10.0.0.12"}
+				c.Platform.OpenStack.IngressVIPs = []string{"10.0.0.20", "10.0.0.21", "10.0.0.22"}
+				return c
+			}(),
+		},
+		{
+			name: "invalid multiple VIPs with OpenShiftManagedDefault load balancer on OpenStack",
+			installConfig: func() *types.InstallConfig {
+				c := validInstallConfig()
+				c.Platform = types.Platform{
+					OpenStack: validOpenStackPlatform(),
+				}
+				c.Platform.OpenStack.LoadBalancer = &configv1.OpenStackPlatformLoadBalancer{
+					Type: configv1.LoadBalancerTypeOpenShiftManagedDefault,
+				}
+				c.Platform.OpenStack.APIVIPs = []string{"10.0.0.10", "10.0.0.11", "10.0.0.12"}
+				return c
+			}(),
+			expectedError: `^platform\.openstack\.apiVIPs: Too many: 3: must have at most 2 items$`,
+		},
+		{
+			name: "invalid multiple VIPs with default (nil) load balancer on OpenStack",
+			installConfig: func() *types.InstallConfig {
+				c := validInstallConfig()
+				c.Platform = types.Platform{
+					OpenStack: validOpenStackPlatform(),
+				}
+				c.Platform.OpenStack.LoadBalancer = nil
+				c.Platform.OpenStack.APIVIPs = []string{"10.0.0.10", "10.0.0.11", "10.0.0.12"}
+				return c
+			}(),
+			expectedError: `^platform\.openstack\.apiVIPs: Too many: 3: must have at most 2 items$`,
+		},
+		{
 			name: "should not validate vips on VSphere if not set (vips are not required on VSphere)",
 			installConfig: func() *types.InstallConfig {
 				c := validInstallConfig()

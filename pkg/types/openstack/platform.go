@@ -87,7 +87,7 @@ type Platform struct {
 	// Default: will be set to the 5 on the first entry in the machineNetwork
 	// CIDR
 	//
-	// +kubebuilder:validation:MaxItems=2
+	// +kubebuilder:validation:MaxItems=32
 	// +kubebuilder:validation:Format=ip
 	// +optional
 	APIVIPs []string `json:"apiVIPs,omitempty"`
@@ -106,7 +106,7 @@ type Platform struct {
 	// Default: will be set to the 7 on the first entry in the machineNetwork
 	// CIDR
 	//
-	// +kubebuilder:validation:MaxItems=2
+	// +kubebuilder:validation:MaxItems=32
 	// +kubebuilder:validation:Format=ip
 	// +optional
 	IngressVIPs []string `json:"ingressVIPs,omitempty"`
